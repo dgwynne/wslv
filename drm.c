@@ -53,6 +53,8 @@
 #include "lvgl/lvgl.h"
 #include "wslv_drm.h"
 
+#define nitems(_a) (sizeof((_a)) / sizeof((_a)[0]))
+
 #define DRM_CONNECTOR_ID -1
 #define DRM_CARD "/dev/dri/card0"
 
