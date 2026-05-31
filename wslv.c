@@ -171,7 +171,7 @@ struct wslv_softc {
 
 	struct event			 sc_tick;
 
-	struct timeval			 sc_idle_time;
+	time_t				 sc_idle_time;
 	struct event			 sc_idle_ev;
 	unsigned int			 sc_idle;
 	lv_obj_t			*sc_idle_obj;
@@ -218,7 +218,7 @@ struct wslv_softc {
 };
 
 struct wslv_softc _wslv = {
-	.sc_idle_time		= { WSLV_IDLE_TIME_DEFAULT, 0 },
+	.sc_idle_time		= WSLV_IDLE_TIME_DEFAULT,
 	.sc_idle		= WSLV_IDLE_STATE_AWAKE,
 
 	.sc_mqtt_family		= AF_UNSPEC,
@@ -243,6 +243,7 @@ static void		wslv_pointer_set(struct wslv_softc *);
 static void		wslv_ws_rd(int, short, void *);
 static void		wslv_tick(int, short, void *);
 static uint32_t		wslv_ms(void);
+static void		wslv_idle_add(struct wslv_softc *);
 static void		wslv_idle_ev(int, short, void *);
 static void		wslv_idle_pressed_cb(lv_event_t *);
 static void		wslv_idle_released_cb(lv_event_t *);
@@ -335,11 +336,11 @@ main(int argc, char *argv[])
 			break;
 		case 'i':
 			if (strcmp(optarg, "min") == 0)
-				sc->sc_idle_time.tv_sec = WSLV_IDLE_TIME_MIN;
+				sc->sc_idle_time = WSLV_IDLE_TIME_MIN;
 			else if (strcmp(optarg, "max") == 0)
-				sc->sc_idle_time.tv_sec = WSLV_IDLE_TIME_MAX;
+				sc->sc_idle_time = WSLV_IDLE_TIME_MAX;
 			else {
-				sc->sc_idle_time.tv_sec = strtonum(optarg,
+				sc->sc_idle_time = strtonum(optarg,
 				    WSLV_IDLE_TIME_MIN, WSLV_IDLE_TIME_MAX,
 				    &errstr);
 				if (errstr != NULL)
@@ -481,11 +482,8 @@ main(int argc, char *argv[])
 	lv_tick_set_cb(wslv_ms);
 	evtimer_set(&sc->sc_tick, wslv_tick, sc);
 
-	if (sc->sc_idle_time.tv_sec % 2)
-		sc->sc_idle_time.tv_usec = 1000000 / 2;
-	sc->sc_idle_time.tv_sec /= 2;
 	evtimer_set(&sc->sc_idle_ev, wslv_idle_ev, sc);
-	evtimer_add(&sc->sc_idle_ev, &sc->sc_idle_time);
+	wslv_idle_add(sc);
 
 //	lv_theme_default_init(sc->sc_lv_disp,
 //	    lv_palette_main(LV_PALETTE_BLUE),
@@ -687,7 +685,7 @@ wslv_pointer_event_proc(struct wslv_pointer *wp,
 	case WSCONS_EVENT_SYNC:
 		idle = sc->sc_idle;
 		sc->sc_idle = WSLV_IDLE_STATE_AWAKE;
-		evtimer_add(&sc->sc_idle_ev, &sc->sc_idle_time);
+		wslv_idle_add(sc);
 
 		if (idle != WSLV_IDLE_STATE_AWAKE)
 			wslv_mqtt_tele(sc);
@@ -860,6 +858,17 @@ wslv_wake(struct wslv_softc *sc)
 }
 
 static void
+wslv_idle_add(struct wslv_softc *sc)
+{
+	struct timeval tv;
+
+	tv.tv_sec = sc->sc_idle_time / 2;
+	tv.tv_usec = (sc->sc_idle_time % 2) ? (1000000 / 2) : 0;
+
+	evtimer_add(&sc->sc_idle_ev, &tv);
+}
+
+static void
 wslv_idle_ev(int nil, short events, void *arg)
 {
 	struct wslv_softc *sc = arg;
@@ -868,7 +877,7 @@ wslv_idle_ev(int nil, short events, void *arg)
 
 	switch (sc->sc_idle++) {
 	case WSLV_IDLE_STATE_AWAKE: /* getting dozy */
-		evtimer_add(&sc->sc_idle_ev, &sc->sc_idle_time);
+		wslv_idle_add(sc);
 		break;
 	case WSLV_IDLE_STATE_DROWSY: /* going to sleep */
 		wslv_sleep(sc);
@@ -889,7 +898,7 @@ wslv_idle_pressed_cb(lv_event_t *e)
 
 	idle = sc->sc_idle;
 	sc->sc_idle = WSLV_IDLE_STATE_AWAKE;
-	evtimer_add(&sc->sc_idle_ev, &sc->sc_idle_time);
+	wslv_idle_add(sc);
 
 	if (idle != WSLV_IDLE_STATE_AWAKE)
 		wslv_mqtt_tele(sc);
@@ -1566,6 +1575,8 @@ struct wslv_mqtt_cmnd {
 	    const char *, size_t);
 };
 
+static void	wslv_mqtt_idle_time(struct wslv_softc *, const char *,
+		    const char *, size_t);
 static void	wslv_mqtt_reload(struct wslv_softc *, const char *,
 		    const char *, size_t);
 static void	wslv_mqtt_screen(struct wslv_softc *, const char *,
@@ -1574,6 +1585,7 @@ static void	wslv_mqtt_brightness(struct wslv_softc *, const char *,
 		    const char *, size_t);
 
 static const struct wslv_mqtt_cmnd wslv_mqtt_cmnds[] = {
+	{ "idle-time",		wslv_mqtt_idle_time },
 	{ "reload",		wslv_mqtt_reload },
 	{ "screen",		wslv_mqtt_screen },
 	{ "brightness",		wslv_mqtt_brightness },
@@ -1674,7 +1686,9 @@ wslv_mqtt_tele(struct wslv_softc *sc)
 		errx(1, "mqtt tele topic len");
 
 	rv = snprintf(payload, sizeof(payload),
-	    "{\"idle\":\"%s\",\"screen\":\"%s\",\"state\":\"%s\"",
+	    "{\"idle-time\":%lld,"
+	    "\"idle\":\"%s\",\"screen\":\"%s\",\"state\":\"%s\"",
+	    sc->sc_idle_time,
 	    sc->sc_idle > WSLV_IDLE_STATE_AWAKE ? "ON" : "OFF",
 	    sc->sc_idle < WSLV_IDLE_STATE_ASLEEP ? "ON" : "OFF",
 	    wslv_idle_state_names[sc->sc_idle]);
@@ -1763,6 +1777,31 @@ wslv_mqtt_tele_period(int nope, short events, void *arg)
 }
 
 static void
+wslv_mqtt_idle_time(struct wslv_softc *sc, const char *name,
+    const char *payload, size_t payload_len)
+{
+	time_t sec;
+
+	if (strcmp(payload, "min") == 0)
+		sec = WSLV_IDLE_TIME_MIN;
+	else if (strcmp(payload, "max") == 0)
+		sec = WSLV_IDLE_TIME_MAX;
+	else {
+		const char *errstr;
+
+		sec = strtonum(payload, WSLV_IDLE_TIME_MIN, WSLV_IDLE_TIME_MAX,
+		    &errstr);
+		if (errstr != NULL)
+			goto tele;
+	}
+
+	sc->sc_idle_time = sec;
+
+tele:
+	wslv_mqtt_tele(sc);
+}
+
+static void
 wslv_mqtt_reload(struct wslv_softc *sc, const char *name,
     const char *payload, size_t payload_len)
 {
@@ -1791,7 +1830,7 @@ wslv_mqtt_screen(struct wslv_softc *sc, const char *name,
 
 	if (nscreen) {
 		sc->sc_idle = WSLV_IDLE_STATE_AWAKE;
-		evtimer_add(&sc->sc_idle_ev, &sc->sc_idle_time);
+		wslv_idle_add(sc);
 	} else {
 		sc->sc_idle = WSLV_IDLE_STATE_ASLEEP;
 		evtimer_del(&sc->sc_idle_ev);
