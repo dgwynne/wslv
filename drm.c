@@ -167,15 +167,17 @@ get_conn_property_id(const char *name)
 }
 
 static void
-page_flip_handler(int fd, unsigned int sequence, unsigned int tv_sec,
-    unsigned int tv_usec, void *user_data)
+page_flip_handler(int fd, unsigned int sequence,
+    unsigned int tv_sec, unsigned int tv_usec, void *user_data)
 {
 	LV_UNUSED(fd);
 	LV_UNUSED(sequence);
 	LV_UNUSED(tv_sec);
 	LV_UNUSED(tv_usec);
 	LV_UNUSED(user_data);
-	dbg("flip");
+	wslv_profile_evt('i', __func__);
+	drmModeAtomicFree(drm_dev.req);
+	drm_dev.req = NULL;
 }
 
 static int
@@ -325,7 +327,7 @@ drm_dmabuf_set_plane(struct drm_buffer *buf)
 {
 	int ret;
 	static int first = 1;
-	uint32_t flags = DRM_MODE_PAGE_FLIP_EVENT;
+	uint32_t flags = DRM_MODE_PAGE_FLIP_EVENT | DRM_MODE_ATOMIC_NONBLOCK;
 
 	drm_dev.req = drmModeAtomicAlloc();
 
@@ -818,69 +820,51 @@ drm_setup_buffers(void)
 	return (0);
 }
 
-uint64_t wslv_ms(void);
-
 void
 drm_wait_vsync(lv_display_t *disp_drv)
 {
-	LV_UNUSED(disp_drv);
-
-	int ret;
 	struct pollfd pfd;
+	int ret;
 
-	if (drm_dev.req == NULL) {
-		lv_display_flush_ready(drm_dev.ev.ev_arg);
-		return;
-	}
-
-	do {
-		pfd.fd = drm_dev.fd;
-		pfd.events = POLLIN;
-		pfd.revents = 0;
-
-		ret = poll(&pfd, 1, INFTIM);
-	} while (ret == -1 && errno == EINTR);
-
-	if (ret < 0) {
-		err("select failed: %s", strerror(errno));
-		drmModeAtomicFree(drm_dev.req);
-		drm_dev.req = NULL;
-		return;
-	}
-
-	if (ret == 1 && pfd.revents & POLLIN) {
-		dbg("%s handled", __func__);
-		drmHandleEvent(drm_dev.fd, &drm_dev.drm_event_ctx);
-	}
-
-	drmModeAtomicFree(drm_dev.req);
-	drm_dev.req = NULL;
-
+	LV_PROFILER_BEGIN_TAG(__func__);
 	drm_dev.stat_wait_vsync++;
+	event_del(&drm_dev.ev);
+
+	while (drm_dev.req != NULL) {
+		do {
+			pfd.fd = drm_dev.fd;
+			pfd.events = POLLIN;
+			pfd.revents = 0;
+
+			ret = poll(&pfd, 1, INFTIM);
+		} while (ret == -1 && errno == EINTR);
+
+		if (ret < 0) {
+			err("select failed: %s", strerror(errno));
+			drmModeAtomicFree(drm_dev.req);
+			drm_dev.req = NULL;
+			break;
+		}
+
+		if (ret == 1 && pfd.revents & POLLIN)
+			drmHandleEvent(drm_dev.fd, &drm_dev.drm_event_ctx);
+	}
+	LV_PROFILER_END_TAG(__func__);
 }
 
 static void
 drm_done_vsync(int fd, short events, void *arg)
 {
-	lv_display_t *disp_drv = arg;
+//	lv_display_t *disp_drv = arg;
 
-	wslv_profile_evt('i', __func__);
-
-	drmHandleEvent(drm_dev.fd, &drm_dev.drm_event_ctx);
-	drmModeAtomicFree(drm_dev.req);
-	drm_dev.req = NULL;
-
-	lv_display_flush_ready(disp_drv);
-
-	lv_refr_now(NULL);
+	LV_PROFILER_BEGIN_TAG(__func__);
 	drm_dev.stat_done_vsync++;
-}
-
-void
-drm_refresh(void)
-{
-	if (drm_dev.req == NULL)
-		lv_refr_now(NULL);
+	if (drm_dev.req != NULL) {
+		drmHandleEvent(drm_dev.fd, &drm_dev.drm_event_ctx);
+		if (drm_dev.req != NULL)
+			event_add(&drm_dev.ev, NULL);
+	}
+	LV_PROFILER_END_TAG(__func__);
 }
 
 static struct drm_buffer *
@@ -903,16 +887,18 @@ drm_flush(lv_display_t *disp_drv, const lv_area_t *area, uint8_t *pixels)
 	struct drm_buffer *fbuf = drm_map2buf(pixels);
 	int rv;
 
-	if (!lv_disp_flush_is_last(disp_drv)) {
+	if (!lv_display_flush_is_last(disp_drv)) {
 		lv_display_flush_ready(disp_drv);
 		return;
 	}
 
+/*
 	if (drm_dev.req) {
 		LV_PROFILER_BEGIN_TAG("drm_wait_vsync");
 		drm_wait_vsync(disp_drv);
 		LV_PROFILER_END_TAG("drm_wait_vsync");
 	}
+*/
 
 	drm_dev.cur_buf = fbuf;
 	if (drm_dev.dpms != DRM_MODE_DPMS_ON) {
