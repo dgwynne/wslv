@@ -34,9 +34,10 @@ struct trace_evt {
 };
 
 struct stuff {
-	uint64_t	ts;
-	pid_t		pid;
-	pid_t		tid;
+	FILE		*fp;
+	uint64_t	 ts;
+	pid_t		 pid;
+	pid_t		 tid;
 	const char	*sep;
 };
 
@@ -57,35 +58,46 @@ wslv_profile_ts(void)
 	return (rv);
 }
 
-void
-wslv_profile_init(void)
+int
+wslv_profile_init(const char *fname)
 {
+	FILE *fp;
+
+	fp = fopen(fname, "w");
+	if (fp == NULL)
+		return (-1);
+
+	stuff.fp = fp;
 	stuff.pid = getpid();
 	stuff.tid = getthrid();
 	stuff.ts = wslv_profile_ts();
 	stuff.sep = "\n";
 
-	fprintf(stderr, "{" "\n"
+	fprintf(stuff.fp, "{" "\n"
 	    "\"displayTimeUnit\": \"ns\"," "\n"
 	    "\"traceEvents\": [" "\n");
+
+	return (0);
 }
 
 void
 wslv_profile_evt(int evt, const char *str)
 {
-#if 0
+	FILE *fp = stuff.fp;
 	uint64_t delta;
+
+	if (fp == NULL)
+		return;
 
 	if (str == NULL)
 		return;
 
 	delta = wslv_profile_ts() - stuff.ts;
 
-	fprintf(stderr, "%s{\"name\":\"%s\",\"ph\":\"%c\","
+	fprintf(fp, "%s{\"name\":\"%s\",\"ph\":\"%c\","
 	    "\"ts\":%llu.%03llu,\"pid\":%d,\"tid\":%d}", stuff.sep,
 	    str, evt, delta / 1000ULL, delta % 1000ULL,
 	    stuff.pid, stuff.tid);
 
 	stuff.sep = ",\n";
-#endif
 }

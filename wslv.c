@@ -289,7 +289,7 @@ static void		wslv_lua_on_connect(struct wslv_softc *);
 
 static void		wslv_sighup(int, short, void *);
 
-void			wslv_profile_init(void);
+int			wslv_profile_init(const char *);
 
 static void __dead
 usage(void)
@@ -309,6 +309,7 @@ main(int argc, char *argv[])
 {
 	char hostname[MAXHOSTNAMELEN];
 	const char *devname = WS_DISPLAY;
+	const char *pfile = NULL;
 	const char *errstr;
 	int rv = 0;
 	size_t x, y;
@@ -319,7 +320,7 @@ main(int argc, char *argv[])
 
 	TAILQ_INIT(&sc->sc_pointer_list);
 
-	while ((ch = getopt(argc, argv, "46cd:h:i:K:l:M:p:rW:")) != -1) {
+	while ((ch = getopt(argc, argv, "46cd:h:i:K:l:M:p:rt:W:")) != -1) {
 		switch (ch) {
 		case '4':
 			sc->sc_mqtt_family = AF_INET;
@@ -360,6 +361,9 @@ main(int argc, char *argv[])
 		case 'r':
 			sc->sc_L_reload = 1;
 			break;
+		case 't':
+			pfile = optarg;
+			break;
 		case 'W':
 			devname = optarg;
 			break;
@@ -385,7 +389,8 @@ main(int argc, char *argv[])
 		usage();
 	}
 
-	wslv_profile_init();
+	if (wslv_profile_init(pfile) == -1)
+		err(1, "profile output %s", pfile);
 
 	if (sc->sc_mqtt_device == NULL) {
 		char *dot;
