@@ -37,6 +37,7 @@ struct stuff {
 	uint64_t	ts;
 	pid_t		pid;
 	pid_t		tid;
+	const char	*sep;
 };
 
 static struct stuff stuff;
@@ -62,18 +63,29 @@ wslv_profile_init(void)
 	stuff.pid = getpid();
 	stuff.tid = getthrid();
 	stuff.ts = wslv_profile_ts();
+	stuff.sep = "\n";
+
+	fprintf(stderr, "{" "\n"
+	    "\"displayTimeUnit\": \"ns\"," "\n"
+	    "\"traceEvents\": [" "\n");
 }
 
 void
 wslv_profile_evt(int evt, const char *str)
 {
 #if 0
+	uint64_t delta;
+
 	if (str == NULL)
 		return;
 
-	fprintf(stderr, "{\"name\":\"%s\",\"ph\":\"%c\","
-	    "\"ts\":%llu,\"pid\":%d,\"tid\":%d}\n",
-	    str, evt,
-	    wslv_profile_ts() - stuff.ts, stuff.pid, stuff.tid);
+	delta = wslv_profile_ts() - stuff.ts;
+
+	fprintf(stderr, "%s{\"name\":\"%s\",\"ph\":\"%c\","
+	    "\"ts\":%llu.%03llu,\"pid\":%d,\"tid\":%d}", stuff.sep,
+	    str, evt, delta / 1000ULL, delta % 1000ULL,
+	    stuff.pid, stuff.tid);
+
+	stuff.sep = ",\n";
 #endif
 }
