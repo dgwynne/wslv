@@ -255,7 +255,6 @@ static void		wslv_lv_flush(lv_display_t *, const lv_area_t *,
 static int		wslv_svideo(struct wslv_softc *, int);
 static int		wslv_wsfb_svideo(struct wslv_softc *, int);
 static int		wslv_drm_svideo(struct wslv_softc *, int);
-static void		wslv_refresh(struct wslv_softc *);
 
 static void		wslv_probe_brightness(struct wslv_softc *);
 
@@ -700,8 +699,7 @@ wslv_pointer_event_proc(struct wslv_pointer *wp,
 
 		LV_PROFILER_BEGIN_TAG("lv_indev_read");
 		lv_indev_read(wp->wp_lv_indev);
-		LV_PROFILER_BEGIN_TAG("lv_indev_read");
-		wslv_refresh(sc);
+		LV_PROFILER_END_TAG("lv_indev_read");
 		break;
 	default:
 		printf("%s: type %u value %d\n", __func__,
@@ -985,13 +983,6 @@ close:
 	close(fd);
 
 	return (-1);
-}
-
-static void
-wslv_refresh(struct wslv_softc *sc)
-{
-	if (sc->sc_ws_drm)
-		drm_refresh();
 }
 
 static int
