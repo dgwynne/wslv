@@ -21,6 +21,7 @@
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/param.h> /* for MAXHOSTNAMELEN */
+#include <sys/time.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -169,6 +170,7 @@ struct wslv_softc {
 
 	lv_display_t			*sc_lv_display;
 
+	struct itimerval		 sc_itv;
 	struct event			 sc_tick;
 
 	time_t				 sc_idle_time;
@@ -462,7 +464,7 @@ main(int argc, char *argv[])
 
 	lv_display_set_user_data(sc->sc_lv_display, sc);
 
-	fprintf(stderr,
+	fprintf(stdout,
 	    "%s, %u * %u, %d bit mmap %p+%zu\n",
 	    sc->sc_name, sc->sc_ws_vinfo.width, sc->sc_ws_vinfo.height,
 	    sc->sc_ws_vinfo.depth, sc->sc_ws_fb, sc->sc_ws_fblen);
@@ -479,7 +481,14 @@ main(int argc, char *argv[])
 	event_add(&sc->sc_ws_ev, NULL);
 
 	lv_tick_set_cb(wslv_ms);
-	evtimer_set(&sc->sc_tick, wslv_tick, sc);
+	signal_set(&sc->sc_tick, SIGALRM, wslv_tick, sc);
+	signal_add(&sc->sc_tick, NULL);
+
+	sc->sc_itv.it_value.tv_sec = 0;
+	sc->sc_itv.it_value.tv_usec = 1000000 / WSLV_REFR_PERIOD;
+	sc->sc_itv.it_interval = sc->sc_itv.it_value;
+	if (setitimer(ITIMER_REAL, &sc->sc_itv, NULL) == -1)
+		err(1, "setitimer");
 
 	evtimer_set(&sc->sc_idle_ev, wslv_idle_ev, sc);
 	wslv_idle_add(sc);
@@ -823,15 +832,14 @@ wslv_ws_rd(int fd, short revents, void *arg)
 static void
 wslv_tick(int nil, short events, void *arg)
 {
-	static const struct timeval rate = { 0, 1000000 / WSLV_REFR_PERIOD };
 	struct wslv_softc *sc = arg;
 	lua_State *L = sc->sc_L;
 
-	evtimer_add(&sc->sc_tick, &rate);
-
+	LV_PROFILER_BEGIN_TAG(__func__);
 	lua_gc(L, LUA_GCSTOP, 0);
 	lv_timer_handler();
 	lua_gc(L, LUA_GCRESTART, 0);
+	LV_PROFILER_END_TAG(__func__);
 }
 
 static void
