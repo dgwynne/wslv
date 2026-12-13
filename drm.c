@@ -329,6 +329,7 @@ drm_dmabuf_set_plane(struct drm_buffer *buf)
 	static int first = 1;
 	uint32_t flags = DRM_MODE_PAGE_FLIP_EVENT | DRM_MODE_ATOMIC_NONBLOCK;
 
+	LV_PROFILER_BEGIN_TAG(__func__);
 	drm_dev.req = drmModeAtomicAlloc();
 
 	/* On first Atomic commit, do a modeset */
@@ -356,12 +357,14 @@ drm_dmabuf_set_plane(struct drm_buffer *buf)
 
 	ret = drmModeAtomicCommit(drm_dev.fd, drm_dev.req, flags, NULL);
 	if (ret) {
+		wslv_profile_evt('i', "drmModeAtomicCommit:fail");
 		err("drmModeAtomicCommit failed: %s", strerror(errno));
 		drmModeAtomicFree(drm_dev.req);
-		return (ret);
+		drm_dev.req = NULL;
 	}
+	LV_PROFILER_END_TAG(__func__);
 
-	return (0);
+	return (ret);
 }
 
 int
@@ -377,8 +380,10 @@ drm_svideo(int on)
 		return (-1);
 	}
 
+	LV_PROFILER_BEGIN_TAG(__func__);
 	rv = drmModeConnectorSetProperty(drm_dev.fd, drm_dev.conn_id,
 	    prop, dpms);
+	LV_PROFILER_END_TAG(__func__);
 	if (rv == -1) {
 		printf("svideo drmModeConnectorSetProperty failed: %s\n",
 		    strerror(errno));
@@ -386,8 +391,6 @@ drm_svideo(int on)
 	}
 
 	drm_dev.dpms = dpms;
-	if (on)
-		drm_dmabuf_set_plane(drm_dev.cur_buf);
 
 	return (0);
 }
@@ -863,6 +866,8 @@ drm_done_vsync(int fd, short events, void *arg)
 		drmHandleEvent(drm_dev.fd, &drm_dev.drm_event_ctx);
 		if (drm_dev.req != NULL)
 			event_add(&drm_dev.ev, NULL);
+		else
+			lv_display_refr_timer(NULL);
 	}
 	LV_PROFILER_END_TAG(__func__);
 }
@@ -893,11 +898,8 @@ drm_flush(lv_display_t *disp_drv, const lv_area_t *area, uint8_t *pixels)
 	}
 
 /*
-	if (drm_dev.req) {
-		LV_PROFILER_BEGIN_TAG("drm_wait_vsync");
+	if (drm_dev.req)
 		drm_wait_vsync(disp_drv);
-		LV_PROFILER_END_TAG("drm_wait_vsync");
-	}
 */
 
 	drm_dev.cur_buf = fbuf;
@@ -907,9 +909,7 @@ drm_flush(lv_display_t *disp_drv, const lv_area_t *area, uint8_t *pixels)
 	}
 
 	/* show fbuf plane */
-	LV_PROFILER_BEGIN_TAG("drm_dmabuf_set_plane");
 	rv = drm_dmabuf_set_plane(fbuf);
-	LV_PROFILER_END_TAG("drm_dmabuf_set_plane");
 	if (rv) {
 		err("Flush fail");
 		return;
@@ -941,6 +941,8 @@ drm_stats(int nil, short revents, void *null)
 void
 drm_event_set(lv_display_t *disp_drv)
 {
+//	lv_display_delete_refr_timer(disp_drv);
+
 	event_set(&drm_dev.ev, drm_dev.fd, EV_READ, drm_done_vsync, disp_drv);
 	evtimer_set(&drm_dev.stat_ev, drm_stats, NULL);
 	//evtimer_add(&drm_dev.stat_ev, &drm_stat_ival);
@@ -948,6 +950,12 @@ drm_event_set(lv_display_t *disp_drv)
 	printf("clock %u htotal %u vtotal %u vrefresh %u\n",
 	    drm_dev.mode.clock, drm_dev.mode.htotal,
 	    drm_dev.mode.vtotal, drm_dev.mode.vrefresh);
+}
+
+unsigned int
+drm_vrefresh(lv_display_t *disp_drv)
+{
+	return (drm_dev.mode.vrefresh);
 }
 
 #if LV_COLOR_DEPTH == 32

@@ -29,5 +29,6 @@ void		*drm_get_fb(int);
 void		 drm_event_set(lv_display_t *);
 int		 drm_svideo(int);
 void		 drm_refresh(void);
+unsigned int	 drm_vrefresh(lv_display_t *);
 
 #endif /* _WSLV_DRM_H_ */

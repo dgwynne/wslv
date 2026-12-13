@@ -389,7 +389,10 @@ main(int argc, char *argv[])
 		usage();
 	}
 
-	if (wslv_profile_init(pfile) == -1)
+	sc->sc_itv.it_value.tv_sec = 0;
+	sc->sc_itv.it_value.tv_usec = 1000000 / WSLV_REFR_PERIOD;
+
+	if (pfile != NULL && wslv_profile_init(pfile) == -1)
 		err(1, "profile output %s", pfile);
 
 	if (sc->sc_mqtt_device == NULL) {
@@ -463,6 +466,10 @@ main(int argc, char *argv[])
 		lv_display_set_flush_wait_cb(sc->sc_lv_display,
 		    drm_wait_vsync);
 		drm_event_set(sc->sc_lv_display);
+
+		sc->sc_itv.it_value.tv_usec =
+		    1000000 / drm_vrefresh(sc->sc_lv_display);
+		wslv_refr_period = sc->sc_itv.it_value.tv_usec / 1000;
 	} else {
 		lv_display_set_flush_cb(sc->sc_lv_display, wslv_lv_flush);
 	}
@@ -470,9 +477,10 @@ main(int argc, char *argv[])
 	lv_display_set_user_data(sc->sc_lv_display, sc);
 
 	fprintf(stdout,
-	    "%s, %u * %u, %d bit mmap %p+%zu\n",
+	    "%s, %u * %u, %d bit mmap %p+%zu, refr_period %u\n",
 	    sc->sc_name, sc->sc_ws_vinfo.width, sc->sc_ws_vinfo.height,
-	    sc->sc_ws_vinfo.depth, sc->sc_ws_fb, sc->sc_ws_fblen);
+	    sc->sc_ws_vinfo.depth, sc->sc_ws_fb, sc->sc_ws_fblen,
+	    wslv_refr_period);
 
 	wslv_probe_brightness(sc);
 
@@ -489,8 +497,6 @@ main(int argc, char *argv[])
 	signal_set(&sc->sc_tick, SIGALRM, wslv_tick, sc);
 	signal_add(&sc->sc_tick, NULL);
 
-	sc->sc_itv.it_value.tv_sec = 0;
-	sc->sc_itv.it_value.tv_usec = 1000000 / WSLV_REFR_PERIOD;
 	sc->sc_itv.it_interval = sc->sc_itv.it_value;
 	if (setitimer(ITIMER_REAL, &sc->sc_itv, NULL) == -1)
 		err(1, "setitimer");
@@ -714,6 +720,8 @@ wslv_pointer_event_proc(struct wslv_pointer *wp,
 		LV_PROFILER_BEGIN_TAG("lv_indev_read");
 		lv_indev_read(wp->wp_lv_indev);
 		LV_PROFILER_END_TAG("lv_indev_read");
+
+		wslv_tick(0, 0, sc);
 		break;
 	default:
 		printf("%s: type %u value %d\n", __func__,
@@ -1001,7 +1009,16 @@ close:
 static int
 wslv_svideo(struct wslv_softc *sc, int on)
 {
-	return ((*sc->sc_ws_svideo)(sc, on));
+	int rv;
+
+	rv = (*sc->sc_ws_svideo)(sc, on);
+	if (rv != 0)
+		return (rv);
+
+	if (on)
+		lv_refr_now(sc->sc_lv_display);
+
+	return (0);
 }
 
 static int
@@ -1651,7 +1668,7 @@ wslv_mqtt_on_message(struct mqtt_conn *mc,
 		(*cmnd->handler)(sc, name, payload, payload_len);
 	else
 		wslv_lua_cmnd(sc, name, name_len, payload, payload_len);
-	goto free;
+	wslv_tick(0, 0, sc);
 
 free:
 	free(topic);
