@@ -98,6 +98,7 @@ wslv_profile_evt(int evt, const char *str)
 	    "\"ts\":%llu.%03llu,\"pid\":%d,\"tid\":%d}", stuff.sep,
 	    str, evt, delta / 1000ULL, delta % 1000ULL,
 	    stuff.pid, stuff.tid);
+	fflush(fp);
 
 	stuff.sep = ",\n";
 }
